@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Muscle X-Ray Live</title>
+<meta name="description" content="Point your phone camera at yourself while you train and see the working muscles light up through your body, layer by layer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: lab instrument, calm and exact
+   IDEA: an anatomy x-ray plate laid over your live body
+   PICTURE: the camera feed itself, with translucent muscles glowing where the load is
+   COLOUR and TYPE: deep charcoal, flesh-coral at rest, ember orange when working; Barlow Condensed numbers, Inter text
+   LAYOUT: full-screen camera, slim top bar, muscle meter at the bottom */
+:root{--bg:#0b0b0d;--ink:#f4f1ee;--dim:#a8a2a0;--panel:rgba(16,14,16,.72);--line:rgba(255,255,255,.12);--ember:#ff6a3d;--coral:#e8737f}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit;cursor:pointer}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#c{position:fixed;inset:0;width:100vw;height:100vh;display:block}
+#v{position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none}
+</style>
+<video id="v" playsinline muted autoplay></video>
+<canvas id="c"></canvas>
+
+<style>
+#start{position:fixed;inset:0;z-index:5;overflow-y:auto;background:radial-gradient(120% 80% at 70% 10%,#3a1712 0%,#140c0d 45%,#0b0b0d 100%);padding:max(24px,env(safe-area-inset-top)) 20px max(28px,env(safe-area-inset-bottom))}
+.wrap{max-width:520px;margin:0 auto}
+h1{font:700 clamp(40px,11vw,58px)/1 'Barlow Condensed',sans-serif;margin:18px 0 10px;text-wrap:balance}
+.lede{color:var(--dim);margin:0 0 20px;max-width:34em}
+.hero{width:100%;height:auto;display:block;margin:6px auto 18px;max-width:300px}
+.lab{font-size:13px;color:var(--dim);margin:18px 0 8px}
+.chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.chip{min-height:54px;padding:10px 12px;border-radius:14px;border:1px solid var(--line);background:rgba(255,255,255,.04);text-align:left;line-height:1.2}
+.grp{grid-column:1/-1;font-size:12.5px;color:var(--dim);margin:10px 2px 0;letter-spacing:.02em}
+.chip small{display:block;color:var(--dim);font-size:12.5px;margin-top:3px}
+.chip[aria-pressed=true]{border-color:var(--ember);background:rgba(255,106,61,.14)}
+.chip:focus-visible,.btn:focus-visible,.ic:focus-visible{outline:2px solid var(--ember);outline-offset:2px}
+.btn{display:block;width:100%;min-height:56px;margin-top:22px;border:0;border-radius:16px;background:var(--ember);color:#1a0905;font-weight:600;font-size:17px}
+.btn:disabled{opacity:.6}
+#msg{min-height:22px;margin-top:12px;font-size:14px;color:#ffb39b}
+.tips{margin:22px 0 0;padding:0;list-style:none;font-size:14px;color:var(--dim)}
+.tips li{padding:7px 0;border-top:1px solid var(--line)}
+.fine{font-size:13px;color:#7f7978;margin-top:18px}
+</style>
+<section id="start">
+ <div class="wrap">
+  <h1>Muscle X-Ray Live</h1>
+  <p class="lede">Turn on your camera, start a set, and watch the muscles doing the work glow through your body. Switch from a curl to a hammer curl and see the load move.</p>
+  <svg class="hero" viewBox="0 0 300 220" aria-hidden="true">
+   <defs><radialGradient id="g" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffd59a"/><stop offset=".45" stop-color="#ff6a3d"/><stop offset="1" stop-color="#ff6a3d" stop-opacity="0"/></radialGradient></defs>
+   <g fill="none" stroke="rgba(255,255,255,.35)" stroke-width="2" stroke-linecap="round">
+    <path d="M90 60 L150 60 M150 60 L150 150"/><path d="M90 60 L72 120 L110 92"/><path d="M150 60 L210 60 L228 120 L196 160"/>
+   </g>
+   <ellipse cx="92" cy="104" rx="38" ry="30" fill="url(#g)" opacity=".7"/>
+   <path d="M88 66 Q66 92 76 118 Q92 104 88 66Z" fill="rgba(255,106,61,.55)" stroke="rgba(255,220,190,.7)"/>
+   <path d="M78 122 Q96 92 110 94 Q100 112 78 122Z" fill="rgba(255,150,90,.5)" stroke="rgba(255,220,190,.6)"/>
+   <path d="M212 66 Q234 92 226 118 Q212 104 212 66Z" fill="rgba(232,115,127,.25)" stroke="rgba(255,255,255,.3)"/>
+   <circle cx="150" cy="38" r="18" fill="none" stroke="rgba(255,255,255,.3)" stroke-width="2"/>
+  </svg>
+  <div class="lab">Pick your exercise (30 moves, 19 muscle groups)</div>
+  <div class="chips" id="chips"></div>
+  <button class="btn" id="go">Start camera</button>
+  <button class="chip" id="demo" style="width:100%;margin-top:10px;text-align:center">Watch a demo first (no camera)</button>
+  <div id="msg" role="status"></div>
+  <ul class="tips">
+   <li>Prop the phone at chest height, about 2 metres away, facing you.</li>
+   <li>Arms exercises: keep your whole upper body in frame. Squats: full body.</li>
+   <li>Everything runs on your phone. No video is uploaded or saved.</li>
+  </ul>
+  <p class="fine">Muscle activation is an estimate from joint angles and grip, for learning and fun. Not medical advice.</p>
+ </div>
+</section>
+
+<style>
+#hud{position:fixed;inset:0;z-index:3;pointer-events:none;display:none}
+.top{position:absolute;left:0;right:0;top:0;display:flex;gap:8px;align-items:center;padding:max(12px,env(safe-area-inset-top)) 12px 12px;background:linear-gradient(#000a,transparent)}
+.ic{pointer-events:auto;min-height:44px;padding:0 14px;border-radius:22px;border:1px solid var(--line);background:var(--panel);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);font-size:14px;font-weight:600;white-space:nowrap}
+#exBtn{max-width:46vw;overflow:hidden;text-overflow:ellipsis}
+.sp{flex:1}
+.reps{position:absolute;right:14px;top:calc(max(12px,env(safe-area-inset-top)) + 54px);text-align:right;text-shadow:0 2px 12px #000}
+.reps b{display:block;font:700 64px/0.9 'Barlow Condensed',sans-serif}
+.reps span{font-size:13px;color:var(--dim)}
+#grip{position:absolute;left:14px;top:calc(max(12px,env(safe-area-inset-top)) + 58px);font-size:13px;padding:6px 10px;border-radius:12px;background:var(--panel);display:none}
+#hint{position:absolute;left:50%;top:42%;transform:translateX(-50%);padding:10px 16px;border-radius:14px;background:var(--panel);font-size:15px;text-align:center;max-width:80vw}
+.meter{position:absolute;left:10px;right:10px;bottom:max(10px,env(safe-area-inset-bottom));padding:12px 14px;border-radius:18px;background:var(--panel);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);max-width:520px;margin:0 auto}
+.meter h2{margin:0 0 6px;font-size:15px;font-weight:600;display:flex;justify-content:space-between;gap:8px}
+.meter h2 small{color:var(--dim);font-weight:400;font-size:12.5px;text-align:right}
+.row{display:grid;grid-template-columns:8.5em minmax(0,1fr) 3em;gap:8px;align-items:center;font-size:13.5px;padding:3px 0}
+.bar{height:8px;border-radius:5px;background:rgba(255,255,255,.08);overflow:hidden}
+.bar i{display:block;height:100%;width:0;border-radius:5px;background:linear-gradient(90deg,var(--coral),var(--ember),#ffd59a);transition:width .12s linear}
+.row em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums;color:var(--dim)}
+#sheet{position:fixed;left:0;right:0;bottom:0;max-height:72vh;overflow-y:auto;z-index:6;padding:16px 16px max(18px,env(safe-area-inset-bottom));background:#151214;border-radius:22px 22px 0 0;border-top:1px solid var(--line);transform:translateY(105%);transition:transform .25s ease}
+#sheet.on{transform:none}
+#sheet .chips{max-width:520px;margin:0 auto}
+</style>
+<div id="hud">
+ <div class="top">
+  <button class="ic" id="exBtn">Bicep curl ▾</button>
+  <span class="sp"></span>
+  <button class="ic" id="layerBtn">Layer: Muscle</button>
+  <button class="ic" id="flipBtn" aria-label="Switch camera">⟲ Flip</button>
+ </div>
+ <div id="grip"></div>
+ <div class="reps"><b id="repN">0</b><span id="repL">reps</span></div>
+ <div id="hint">Step back so your upper body fits in the frame</div>
+ <div class="meter"><h2><span id="mTitle">Working muscles</span><small id="mTip"></small></h2><div id="rows"></div></div>
+</div>
+<div id="sheet"><div class="chips" id="chips2"></div></div>
+
+<script type="module">
+{
+const $=s=>document.querySelector(s);
+const cv=$('#c'),ctx=cv.getContext('2d'),vid=$('#v');
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const lin=(v,a,b)=>clamp((v-a)/(b-a),0,1);
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const mid=(a,b,t=.5)=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
+const ang=(a,b,c)=>{const x1=a.x-b.x,y1=a.y-b.y,x2=c.x-b.x,y2=c.y-b.y;const d=(Math.hypot(x1,y1)*Math.hypot(x2,y2))||1;return Math.acos(clamp((x1*x2+y1*y2)/d,-1,1))*180/Math.PI};
+
+const MUS={deltoid:'Deltoid',biceps:'Biceps brachii',brachialis:'Brachialis',brachiorad:'Brachioradialis',flexors:'Forearm flexors',extensors:'Forearm extensors',triceps:'Triceps',pecs:'Pectoralis major',traps:'Trapezius',upperback:'Rhomboids, rear delts',lats:'Latissimus dorsi',abs:'Rectus abdominis',obliques:'Obliques',lowback:'Lower back',glutes:'Glutes',quads:'Quadriceps',hams:'Hamstrings',adductors:'Adductors',calves:'Calves'};
+const CURL={biceps:1,brachialis:.7,brachiorad:.45,flexors:.4,deltoid:.15};
+const HAMMER={brachiorad:1,brachialis:1,biceps:.6,flexors:.35,deltoid:.15};
+// drv: how progress is read from the body. arms:1 counts each arm separately. hold:1 times the hold instead of counting reps.
+const EX={
+ curl:{g:'Arms',name:'Bicep curl',sub:'Palms up',drv:'elbow',lo:155,hi:55,w:CURL,arms:1,tip:'Palms up. Biceps leads.'},
+ hammer:{g:'Arms',name:'Hammer curl',sub:'Thumbs up',drv:'elbow',lo:155,hi:60,w:HAMMER,arms:1,tip:'Neutral grip shifts load to brachialis and brachioradialis.'},
+ auto:{g:'Arms',name:'Curl, auto grip',sub:'Reads your grip',drv:'elbow',lo:155,hi:55,w:CURL,arms:1,auto:1,tip:'Turn your palms in or up and watch the load move.'},
+ rcurl:{g:'Arms',name:'Reverse curl',sub:'Palms down',drv:'elbow',lo:155,hi:60,w:{brachiorad:1,brachialis:.8,extensors:.7,biceps:.45},arms:1,tip:'Overhand grip loads the forearm and brachioradialis.'},
+ ohext:{g:'Arms',name:'Overhead triceps extension',sub:'Elbows up',drv:'elbow',lo:60,hi:165,w:{triceps:1,deltoid:.25,abs:.2},arms:1,tip:'Long head of the triceps is stretched and loaded.'},
+ pushdown:{g:'Arms',name:'Triceps pushdown',sub:'Elbows at sides',drv:'elbow',lo:70,hi:165,w:{triceps:1,flexors:.3,lats:.2},arms:1,tip:'Lock the elbows and straighten fully.'},
+ press:{g:'Shoulders',name:'Shoulder press',sub:'Overhead',drv:'press',w:{deltoid:1,triceps:.8,traps:.45,pecs:.3,abs:.2},tip:'Deltoids and triceps drive the weight up.'},
+ raise:{g:'Shoulders',name:'Lateral raise',sub:'Arms out to the side',drv:'raise',w:{deltoid:1,traps:.5,brachiorad:.15},tip:'Side delts lift, traps help near the top.'},
+ front:{g:'Shoulders',name:'Front raise',sub:'Arms forward',drv:'front',w:{deltoid:1,pecs:.35,traps:.3,abs:.2},tip:'Front delts do most of the lifting.'},
+ urow:{g:'Shoulders',name:'Upright row',sub:'Pull to chest',drv:'front',w:{traps:1,deltoid:.9,biceps:.4,brachiorad:.4},tip:'Traps and side delts pull the elbows high.'},
+ shrug:{g:'Shoulders',name:'Shrug',sub:'Shoulders to ears',drv:'shrug',global:1,w:{traps:1,flexors:.35},tip:'Upper traps lift the shoulders straight up.'},
+ rfly:{g:'Shoulders',name:'Reverse fly',sub:'Bent over, arms out',drv:'raise',w:{upperback:1,deltoid:.6,traps:.5},tip:'Rear delts and rhomboids squeeze the shoulder blades.'},
+ pushup:{g:'Chest',name:'Push-up',sub:'Side-on camera',drv:'elbow',lo:165,hi:85,w:{pecs:1,triceps:.75,deltoid:.5,abs:.4},tip:'Chest and triceps push, core holds the plank.'},
+ fly:{g:'Chest',name:'Chest fly',sub:'Standing cable or band',drv:'fly',global:1,w:{pecs:1,deltoid:.45,biceps:.2},tip:'Pecs bring the arms together.'},
+ cpress:{g:'Chest',name:'Standing chest press',sub:'Band or cable',drv:'elbow',lo:75,hi:165,w:{pecs:1,triceps:.7,deltoid:.5},tip:'Press straight out from the chest.'},
+ row:{g:'Back',name:'Bent-over row',sub:'Side-on camera',drv:'elbow',lo:160,hi:80,w:{lats:1,upperback:.9,biceps:.5,brachiorad:.4,deltoid:.35,lowback:.4},tip:'Lats and mid-back pull the elbows back.'},
+ pull:{g:'Back',name:'Pull-up / lat pulldown',sub:'Arms overhead',drv:'pull',w:{lats:1,biceps:.6,upperback:.6,brachiorad:.4,abs:.2},tip:'Lats drive the elbows down to the ribs.'},
+ rdl:{g:'Back',name:'Romanian deadlift',sub:'Side-on camera',drv:'hinge',w:{hams:1,glutes:.9,lowback:.7,upperback:.4,flexors:.4},tip:'Hamstrings and glutes lift you out of the hinge.'},
+ dead:{g:'Back',name:'Deadlift',sub:'Side-on camera',drv:'hinge',w:{glutes:1,hams:.85,lowback:.8,quads:.6,traps:.5,flexors:.5,lats:.4},tip:'Whole back chain works, glutes finish the lift.'},
+ squat:{g:'Legs',name:'Squat',sub:'Full body in frame',drv:'knee',w:{quads:1,glutes:.9,adductors:.5,hams:.45,calves:.3,abs:.3},tip:'Quads and glutes take the load out of the bottom.'},
+ sumo:{g:'Legs',name:'Sumo squat',sub:'Wide stance',drv:'knee',w:{adductors:1,glutes:.9,quads:.85,hams:.35},tip:'Wide stance brings the inner thighs in.'},
+ lunge:{g:'Legs',name:'Lunge',sub:'Side-on works best',drv:'knee',w:{quads:1,glutes:.9,adductors:.45,hams:.35,calves:.3},tip:'Front leg quads and glutes do the work.'},
+ bridge:{g:'Legs',name:'Glute bridge',sub:'Side-on, lying',drv:'bridge',w:{glutes:1,hams:.6,lowback:.3,abs:.25},tip:'Squeeze the glutes at the top.'},
+ abduct:{g:'Legs',name:'Side leg raise',sub:'Standing',drv:'abduct',global:1,w:{glutes:1,obliques:.35,adductors:.2},tip:'Glute medius lifts the leg out.'},
+ calf:{g:'Legs',name:'Calf raise',sub:'Full body in frame',drv:'rise',global:1,w:{calves:1,quads:.15},tip:'Rise onto your toes, pause, lower slowly.'},
+ crunch:{g:'Core',name:'Crunch / sit-up',sub:'Side-on, lying',drv:'hinge',w:{abs:1,obliques:.5},tip:'Abs curl the ribs toward the hips.'},
+ legraise:{g:'Core',name:'Leg raise',sub:'Side-on, lying',drv:'hinge',w:{abs:1,quads:.5,obliques:.4},tip:'Lower abs and hip flexors lift the legs.'},
+ sidebend:{g:'Core',name:'Side bend',sub:'Facing camera',drv:'bend',global:1,w:{obliques:1,abs:.3,lowback:.3},tip:'Obliques pull you back up.'},
+ plank:{g:'Core',name:'Plank',sub:'Side-on, hold',drv:'hold',global:1,hold:1,w:{abs:1,obliques:.55,deltoid:.5,glutes:.4,quads:.35,pecs:.3},tip:'Hold a straight line from head to heels.'},
+ jacks:{g:'Full body',name:'Jumping jacks',sub:'Full body in frame',drv:'raise',w:{deltoid:.7,calves:.8,glutes:.5,adductors:.5,quads:.4},tip:'Shoulders and calves keep the rhythm.'}
+};
+let exKey='curl';
+
+// ---------- exercise chips ----------
+function chips(el,onPick){
+ const groups=[...new Set(Object.values(EX).map(e=>e.g))];
+ el.innerHTML=groups.map(g=>`<div class="grp">${g}</div>`+Object.entries(EX).filter(([k,e])=>e.g===g).map(([k,e])=>`<button class="chip" data-k="${k}" aria-pressed="${k===exKey}">${e.name}<small>${e.sub}</small></button>`).join('')).join('');
+ el.onclick=ev=>{const b=ev.target.closest('.chip');if(!b)return;setEx(b.dataset.k);onPick&&onPick()};
+}
+function setEx(k){
+ exKey=k;reset();
+ document.querySelectorAll('.chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===k));
+ $('#exBtn').textContent=EX[k].name+' ▾';$('#mTip').textContent=EX[k].tip;
+ $('#grip').style.display=EX[k].auto?'block':'none';
+ buildRows();
+ if(EX[k].auto)loadHands();
+}
+chips($('#chips'));chips($('#chips2'),()=>$('#sheet').classList.remove('on'));
+$('#exBtn').onclick=()=>$('#sheet').classList.toggle('on');
+cv.addEventListener('click',()=>$('#sheet').classList.remove('on'));
+
+// ---------- layers ----------
+const LAYERS=['Skin','Muscle','X-ray'];let layer=1;
+$('#layerBtn').onclick=()=>{layer=(layer+1)%3;$('#layerBtn').textContent='Layer: '+LAYERS[layer]};
+
+// ---------- rows ----------
+let rowEls={};
+function weights(){
+ const e=EX[exKey];if(!e.auto)return e.w;
+ const h=Math.max(grip.L,grip.R);const w={};
+ for(const k of new Set([...Object.keys(CURL),...Object.keys(HAMMER)]))w[k]=(CURL[k]||0)*(1-h)+(HAMMER[k]||0)*h;
+ return w;
+}
+function buildRows(){
+ const w=EX[exKey].auto?{...CURL,...HAMMER}:EX[exKey].w;
+ const keys=Object.keys(w).sort((a,b)=>w[b]-w[a]).slice(0,5);
+ $('#rows').innerHTML=keys.map(k=>`<div class="row"><span>${MUS[k]}</span><div class="bar"><i id="b_${k}"></i></div><em id="p_${k}">0%</em></div>`).join('');
+ rowEls={};keys.forEach(k=>rowEls[k]=[$('#b_'+k),$('#p_'+k)]);
+}
+
+// ---------- state ----------
+let held=0,lastT=0;const base={rise:null,shrug:null};
+const act={L:{},R:{}};const prev={L:0,R:0};const rep={L:{up:0,n:0},R:{up:0,n:0},B:{up:0,n:0}};
+let grip={L:0,R:0},sm=null,lastSeen=0;
+function reset(){held=0;base.rise=null;base.shrug=null;for(const s of['L','R','B'])rep[s]={up:0,n:0};for(const k in MUS){act.L[k]=0;act.R[k]=0}}
+reset();
+
+// ---------- canvas ----------
+let W=0,H=0,DPR=1;
+function resize(){DPR=Math.min(devicePixelRatio||1,2);W=cv.width=Math.round(innerWidth*DPR);H=cv.height=Math.round(innerHeight*DPR)}
+addEventListener('resize',resize);resize();
+
+// ---------- camera + models ----------
+let facing='user',stream=null,pose=null,hands=null,handsLoading=false,vision=null,running=false;
+const CDN='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+let TV=null;
+async function loadPose(){
+ TV=await import(CDN+'/vision_bundle.mjs');
+ vision=await TV.FilesetResolver.forVisionTasks(CDN+'/wasm');
+ const opt=d=>({baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',delegate:d},runningMode:'VIDEO',numPoses:1,minPoseDetectionConfidence:.5,minTrackingConfidence:.5});
+ try{pose=await TV.PoseLandmarker.createFromOptions(vision,opt('GPU'))}catch(e){pose=await TV.PoseLandmarker.createFromOptions(vision,opt('CPU'))}
+}
+async function loadHands(){
+ if(hands||handsLoading||!vision)return;handsLoading=true;
+ const opt=d=>({baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:d},runningMode:'VIDEO',numHands:2});
+ try{hands=await TV.HandLandmarker.createFromOptions(vision,opt('GPU'))}catch(e){try{hands=await TV.HandLandmarker.createFromOptions(vision,opt('CPU'))}catch(e2){}}
+ handsLoading=false;
+}
+async function startCam(){
+ if(stream)stream.getTracks().forEach(t=>t.stop());
+ stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:facing,width:{ideal:1280},height:{ideal:720}}});
+ vid.srcObject=stream;await vid.play();
+}
+$('#flipBtn').onclick=async()=>{facing=facing==='user'?'environment':'user';sm=null;try{await startCam()}catch(e){}};
+$('#go').onclick=async()=>{
+ const m=$('#msg'),b=$('#go');
+ if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){m.textContent='The camera needs a secure https link. Open this page from its https address.';return}
+ b.disabled=true;
+ try{m.textContent='Asking for camera…';await startCam();
+  m.textContent='Loading the body tracker (about 5 MB, first time only)…';await loadPose();
+  if(EX[exKey].auto){m.textContent='Loading the hand tracker…';await loadHands()}
+  $('#start').style.display='none';$('#hud').style.display='block';setEx(exKey);
+  running=true;requestAnimationFrame(loop);
+ }catch(e){b.disabled=false;m.textContent=e&&e.name==='NotAllowedError'?'Camera permission was blocked. Allow it in your browser settings and try again.':'Could not start: '+(e&&e.message||e)}
+};
+
+// ---------- geometry ----------
+const IDX={L:{sh:11,el:13,wr:15,hp:23,kn:25,an:27},R:{sh:12,el:14,wr:16,hp:24,kn:26,an:28}};
+let demo=false;
+function mapping(){const vw=demo?720:(vid.videoWidth||1280),vh=demo?1280:(vid.videoHeight||720),s=Math.max(W/vw,H/vh);return{vw,vh,s,ox:(W-vw*s)/2,oy:(H-vh*s)/2}}
+function toPx(l,m){let x=l.x*m.vw*m.s+m.ox;if(facing==='user'&&!demo)x=W-x;return{x,y:l.y*m.vh*m.s+m.oy,v:l.visibility??1}}
+
+function spindle(A,B,t0,t1,w,off,ref){
+ const dx=B.x-A.x,dy=B.y-A.y,L=Math.hypot(dx,dy)||1,nx=-dy/L,ny=dx/L;
+ const M=mid(A,B,(t0+t1)/2);const sg=((ref.x-M.x)*nx+(ref.y-M.y)*ny)>=0?1:-1;
+ const c=off*w*sg,N=14,spine=[];
+ for(let i=0;i<=N;i++){const u=i/N,t=t0+(t1-t0)*u,bx=A.x+dx*t,by=A.y+dy*t,b=Math.pow(Math.sin(Math.PI*u),.75)*w/2;spine.push({bx,by,b})}
+ return{spine,nx:nx*sg,ny:ny*sg,c:c*sg,len:L*(t1-t0),w,M:{x:M.x+nx*c,y:M.y+ny*c}};
+}
+function trace(sp,scale=1){
+ ctx.beginPath();
+ sp.spine.forEach((p,i)=>{const o=sp.c,b=p.b*scale;const x=p.bx+sp.nx*(o+b)/1,y=p.by+sp.ny*(o+b);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});
+ for(let i=sp.spine.length-1;i>=0;i--){const p=sp.spine[i],o=sp.c,b=p.b*scale;ctx.lineTo(p.bx+sp.nx*(o-b),p.by+sp.ny*(o-b))}
+ ctx.closePath();
+}
+function drawMuscle(sp,a,t,faint){
+ const base=layer===0?0:(layer===1?.16:.2);
+ let al=layer===0?a*.85:base+.72*a;if(faint)al*=.6;if(al<.02)return;
+ const r=Math.round(232+23*a),g=Math.round(115-50*a+60*a*a),b=Math.round(127-95*a);
+ ctx.save();
+ ctx.shadowColor=`rgba(255,${Math.round(90+80*a)},50,${.9*a})`;ctx.shadowBlur=(6+30*a)*DPR;
+ trace(sp);ctx.fillStyle=`rgba(${r},${g},${b},${al})`;ctx.fill();
+ ctx.shadowBlur=0;ctx.lineWidth=1*DPR;ctx.strokeStyle=`rgba(255,235,220,${.18+.4*a})`;ctx.stroke();
+ if(a>.15){ctx.globalCompositeOperation='lighter';trace(sp,.45);ctx.fillStyle=`rgba(255,200,120,${.45*a*a})`;ctx.fill()}
+ // fibres with a gentle flow along the muscle
+ ctx.globalCompositeOperation=a>.15?'lighter':'source-over';
+ ctx.lineWidth=Math.max(1,1.3*DPR);ctx.strokeStyle=`rgba(255,226,200,${.12+.55*a})`;
+ const seg=Math.max(6,sp.len*.07);ctx.setLineDash([seg,seg*1.5]);ctx.lineDashOffset=-t*(.02+.55*a)*sp.len*.6;
+ for(const f of[-.6,-.3,0,.3,.6]){ctx.beginPath();sp.spine.forEach((p,i)=>{const x=p.bx+sp.nx*(sp.c+f*p.b),y=p.by+sp.ny*(sp.c+f*p.b);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke()}
+ ctx.restore();
+}
+
+function bones(P,sw){
+ ctx.save();ctx.lineCap='round';ctx.strokeStyle='rgba(225,240,255,.75)';ctx.shadowColor='rgba(120,200,255,.8)';ctx.shadowBlur=12*DPR;
+ const ln=(a,b,w)=>{ctx.lineWidth=w;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()};
+ const bw=sw*.055;
+ for(const s of['L','R']){const S=P[s];ln(S.sh,S.el,bw);
+  const d={x:S.wr.x-S.el.x,y:S.wr.y-S.el.y},L=Math.hypot(d.x,d.y)||1,n={x:-d.y/L*bw*.7,y:d.x/L*bw*.7};
+  ln({x:S.el.x+n.x,y:S.el.y+n.y},{x:S.wr.x+n.x,y:S.wr.y+n.y},bw*.5);ln({x:S.el.x-n.x,y:S.el.y-n.y},{x:S.wr.x-n.x,y:S.wr.y-n.y},bw*.5);
+  if(S.kn.v>.4){ln(S.hp,S.kn,bw*1.2);if(S.an.v>.4)ln(S.kn,S.an,bw)}
+  ln(P.notch,S.sh,bw*.6)}
+ ln(P.notch,P.pelvis,bw*.7);ln(P.L.hp,P.R.hp,bw*.8);
+ const up={x:P.notch.x-P.pelvis.x,y:P.notch.y-P.pelvis.y},tl=Math.hypot(up.x,up.y)||1;
+ ctx.lineWidth=bw*.35;
+ for(let i=1;i<=5;i++){const c=mid(P.notch,P.pelvis,i*.09),wv=sw*(.32+.04*i),nx=-up.y/tl,ny=up.x/tl;
+  ctx.beginPath();ctx.moveTo(c.x-nx*wv,c.y-ny*wv);ctx.quadraticCurveTo(c.x-up.x/tl*sw*.12,c.y-up.y/tl*sw*.12,c.x+nx*wv,c.y+ny*wv);ctx.stroke()}
+ if(P.nose.v>.5){ctx.lineWidth=bw*.5;ctx.beginPath();ctx.ellipse(P.nose.x,P.nose.y-sw*.05,sw*.26,sw*.33,0,0,Math.PI*2);ctx.stroke()}
+ ctx.restore();
+}
+
+// ---------- tracking logic ----------
+function progress(e,S){
+ switch(e.drv){
+  case 'elbow':return lin(ang(S.sh,S.el,S.wr),e.lo,e.hi);
+  case 'press':{const arm=dist(S.sh,S.el)+dist(S.el,S.wr);return lin(S.sh.y-S.wr.y,-arm*.05,arm*.85)}
+  case 'raise':return lin(ang(S.hp,S.sh,S.el),18,85);
+  case 'front':{const t=dist(S.sh,S.hp)||1;return lin(S.hp.y-S.wr.y,t*.15,t*1.0)}
+  case 'pull':return lin(ang(S.hp,S.sh,S.el),165,40);
+  case 'hinge':return lin(ang(S.sh,S.hp,S.kn),170,95);
+  case 'bridge':return lin(ang(S.sh,S.hp,S.kn),125,170);
+  default:return lin(ang(S.hp,S.kn,S.an),168,95);
+ }
+}
+const LEG={knee:1,hinge:1,bridge:1};
+const vis=(e,S)=>LEG[e.drv]?Math.min(S.sh.v,S.hp.v,S.kn.v):Math.min(S.sh.v,S.el.v,S.wr.v);
+// whole-body readings, with a slowly settling baseline for rise and shrug
+
+function globalProgress(e,P,sw){
+ const ok=Math.min(P.L.sh.v,P.R.sh.v)>.45;if(!ok)return null;
+ switch(e.drv){
+  case 'fly':return Math.min(P.L.wr.v,P.R.wr.v)>.4?lin(dist(P.L.wr,P.R.wr)/sw,2.3,.5):null;
+  case 'shrug':{const d=P.nose.y-P.notch.y;const b=base.shrug=base.shrug==null?d:(d<base.shrug?d:base.shrug+(d-base.shrug)*.003);return lin(d-b,sw*.02,sw*.12)}
+  case 'rise':{const y=P.pelvis.y;const b=base.rise=base.rise==null?y:(y>base.rise?y:base.rise+(y-base.rise)*.003);return lin(b-y,sw*.02,sw*.12)}
+  case 'bend':{const vx=P.notch.x-P.pelvis.x,vy=P.pelvis.y-P.notch.y;return lin(Math.abs(Math.atan2(vx,vy))*180/Math.PI,4,25)}
+  case 'abduct':return Math.min(P.L.kn.v,P.R.kn.v)>.4?lin(ang(P.L.kn,P.pelvis,P.R.kn),12,50):null;
+  case 'hold':return Math.min(P.L.hp.v,P.R.hp.v)>.4?.75:null;
+ }
+ return null;
+}
+
+function count(r,p){if(!r.up&&p>.78)r.up=1;else if(r.up&&p<.25){r.up=0;r.n++}}
+
+function gripFromHands(res,raw){
+ if(!res||!res.landmarks)return;
+ for(const h of res.landmarks){
+  const w=h[0];let side=null,best=1e9;
+  for(const s of['L','R']){const pw=raw[IDX[s].wr];const d=Math.hypot(pw.x-w.x,pw.y-w.y);if(d<best){best=d;side=s}}
+  if(!side||best>.15)continue;
+  const kx=h[17].x-h[5].x,ky=h[17].y-h[5].y,k=Math.hypot(kx,ky),pl=Math.hypot(h[9].x-h[0].x,h[9].y-h[0].y)||1;
+  const ratio=k/pl,vert=Math.abs(Math.atan2(kx,ky))*180/Math.PI,fromV=Math.min(vert,180-vert);
+  const hh=clamp(.6*lin(ratio,.8,.4)+.4*lin(fromV,50,15),0,1);
+  grip[side]=grip[side]*.8+hh*.2;
+ }
+}
+
+// ---------- demo figure ----------
+function synth(ms){
+ const t=ms/1000,L=Array.from({length:33},()=>({x:.5,y:.5,visibility:.2}));
+ const set=(i,x,y)=>L[i]={x,y,visibility:.99};const ar=1280/720;
+ set(0,.5,.2);set(11,.64,.33);set(12,.36,.33);set(23,.6,.58);set(24,.4,.58);set(25,.6,.75);set(26,.4,.75);set(27,.6,.92);set(28,.4,.92);
+ const arm=(sh,el,wr,s,ph)=>{const e={x:L[sh].x+s*.015,y:.46};set(el,e.x,e.y);
+  const f=(EX[exKey].drv==='elbow')?(.5-.5*Math.cos(t*2.2+ph)):0;const phi=f*2.35,len=.13;
+  set(wr,e.x+s*Math.sin(phi)*len*ar*.45,e.y+Math.cos(phi)*len)};
+ arm(11,13,15,1,0);arm(12,14,16,-1,Math.PI);
+ if(EX[exKey].auto){const h=(Math.sin(t*.45)>0)?1:0;grip.L+=(h-grip.L)*.03;grip.R=grip.L}
+ return L;
+}
+$('#demo').onclick=()=>{demo=true;if(exKey==='curl')exKey='auto';$('#start').style.display='none';$('#hud').style.display='block';setEx(exKey);hands=hands||{};running=true;requestAnimationFrame(loop)};
+
+// ---------- main loop ----------
+let lastVT=-1,frame=0,lastUI=0,lastRes=null;
+function loop(now){
+ if(!running)return;requestAnimationFrame(loop);
+ if(!vid.videoWidth&&!demo)return;
+ const m=mapping();
+ if(demo){lastRes={landmarks:[synth(now)]}}
+ else if(vid.currentTime!==lastVT&&pose){lastVT=vid.currentTime;frame++;
+  try{lastRes=pose.detectForVideo(vid,now)}catch(e){}
+  if(hands&&EX[exKey].auto&&frame%3===0&&lastRes?.landmarks?.[0]){try{gripFromHands(hands.detectForVideo(vid,now),lastRes.landmarks[0])}catch(e){}}
+ }
+ // video
+ if(demo){const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#2a2224');g.addColorStop(1,'#120d0e');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+  const k=lastRes.landmarks[0].map(l=>toPx(l,m));ctx.fillStyle='rgba(200,170,160,.35)';ctx.strokeStyle='rgba(200,170,160,.35)';ctx.lineCap='round';
+  const sw0=Math.abs(k[11].x-k[12].x);ctx.lineWidth=sw0*.22;[[11,13],[13,15],[12,14],[14,16],[23,25],[25,27],[24,26],[26,28]].forEach(([a,b])=>{ctx.beginPath();ctx.moveTo(k[a].x,k[a].y);ctx.lineTo(k[b].x,k[b].y);ctx.stroke()});
+  ctx.beginPath();ctx.moveTo(k[11].x,k[11].y);ctx.lineTo(k[12].x,k[12].y);ctx.lineTo(k[24].x,k[24].y);ctx.lineTo(k[23].x,k[23].y);ctx.fill();ctx.beginPath();ctx.arc(k[0].x,k[0].y,sw0*.22,0,7);ctx.fill()}
+ else{ctx.save();if(facing==='user'){ctx.translate(W,0);ctx.scale(-1,1)}
+ ctx.drawImage(vid,m.ox,m.oy,m.vw*m.s,m.vh*m.s);ctx.restore()}
+
+ const raw=lastRes?.landmarks?.[0];
+ let maxA=0;for(const s of['L','R'])for(const k in act[s])maxA=Math.max(maxA,act[s][k]);
+ const dim=[.12,.42,.72][layer]+.22*maxA;
+ ctx.fillStyle=layer===2?`rgba(2,10,22,${dim})`:`rgba(12,5,7,${dim})`;ctx.fillRect(0,0,W,H);
+
+ if(!raw){if(now-lastSeen>800)$('#hint').style.display='block';return}
+ lastSeen=now;$('#hint').style.display='none';
+ // smoothed pixel landmarks
+ const px=raw.map(l=>toPx(l,m));
+ if(!sm||sm.length!==px.length)sm=px;else sm=px.map((p,i)=>({x:sm[i].x*.45+p.x*.55,y:sm[i].y*.45+p.y*.55,v:p.v}));
+ const P={L:{},R:{}};for(const s of['L','R'])for(const k in IDX[s])P[s][k]=sm[IDX[s][k]];
+ P.nose=sm[0];P.notch=mid(P.L.sh,P.R.sh);P.pelvis=mid(P.L.hp,P.R.hp);
+ const sw=Math.max(dist(P.L.sh,P.R.sh),60*DPR);const C=mid(P.notch,P.pelvis,.35);
+
+ // activations
+ const e=EX[exKey],w=weights(),pr={};
+ const gp=e.global?globalProgress(e,P,sw):undefined;const dt=lastT?Math.min(.1,(now-lastT)/1000):0;lastT=now;
+ if(e.hold&&gp!=null)held+=dt;
+ for(const s of['L','R']){const S=P[s];const ok=e.global?gp!=null:vis(e,S)>.45;const p=ok?(e.global?gp:progress(e,S)):0;pr[s]=ok?p:null;
+  const vel=clamp((p-prev[s])*8,0,1);prev[s]=p;
+  for(const k in MUS){const target=ok&&w[k]?w[k]*clamp(.28+.62*p+.35*vel,0,1):0;act[s][k]+=(target-act[s][k])*.25}
+  if(e.arms&&ok)count(rep[s],p)}
+ if(!e.arms&&!e.hold){const ps=['L','R'].map(s=>pr[s]).filter(v=>v!==null);if(ps.length)count(rep.B,ps.reduce((a,b)=>a+b)/ps.length)}
+
+ if(layer===2)bones(P,sw);
+ const t=now/1000;
+ const out=(a,b)=>{const M=mid(a,b);return{x:2*M.x-C.x,y:2*M.y-C.y}};
+ const labels=[];
+ const draw=(key,s,sp,faint)=>{const a=act[s][key]||0;drawMuscle(sp,a,t,faint);labels.push({key,s,a,sp})};
+ const tor=(k)=>Math.max(act.L[k],act.R[k]);
+ // torso
+ const chestLow=mid(P.notch,P.pelvis,.3);
+ const legsIn=P.L.kn.v>.5&&P.R.kn.v>.5;
+ if(P.pelvis.y<H*1.1){const sp=spindle(chestLow,P.pelvis,0,.95,sw*.36,0,P.pelvis);drawMuscle(sp,tor('abs'),t);labels.push({key:'abs',s:'L',a:tor('abs'),sp})}
+ for(const s of['L','R']){const S=P[s];
+  draw('pecs',s,spindle(S.sh,mid(P.notch,P.pelvis,.2),.12,1,sw*.42,.22,P.pelvis));
+  draw('traps',s,spindle(mid(P.notch,P.nose,.35),S.sh,0,.85,sw*.2,.3,P.nose));
+  draw('lats',s,spindle(S.sh,S.hp,.22,.85,sw*.26,.35,out(S.sh,S.hp)),1);
+  draw('obliques',s,spindle(S.sh,S.hp,.55,1,sw*.2,-.15,out(S.sh,S.hp)));
+  draw('upperback',s,spindle(P.notch,mid(S.sh,S.hp,.35),.05,.95,sw*.22,0,P.pelvis),1);
+  draw('lowback',s,spindle(mid(P.notch,P.pelvis,.62),P.pelvis,0,1,sw*.13,s==='L'?.6:-.6,S.hp),1);
+  if(legsIn){draw('glutes',s,spindle(S.hp,S.kn,-.15,.25,sw*.42,.4,out(S.hp,S.kn)),1);
+   draw('hams',s,spindle(S.hp,S.kn,.18,.9,sw*.24,-.55,out(S.hp,S.kn)),1);
+   draw('quads',s,spindle(S.hp,S.kn,.08,.95,sw*.36,0,out(S.hp,S.kn)));
+   draw('adductors',s,spindle(S.hp,S.kn,.05,.6,sw*.22,-.75,out(S.hp,S.kn)));
+   if(S.an.v>.4)draw('calves',s,spindle(S.kn,S.an,.05,.62,sw*.24,-.2,out(S.kn,S.an)))}
+  const oU=out(S.sh,S.el),oF=out(S.el,S.wr);
+  draw('triceps',s,spindle(S.sh,S.el,.12,.9,sw*.2,-.65,oU),1);
+  draw('brachialis',s,spindle(S.sh,S.el,.48,1.02,sw*.19,.6,oU));
+  draw('biceps',s,spindle(S.sh,S.el,.18,.92,sw*.25,-.05,oU));
+  draw('deltoid',s,spindle(S.sh,S.el,-.14,.38,sw*.34,.25,oU));
+  draw('flexors',s,spindle(S.el,S.wr,.05,.8,sw*.17,-.4,oF));
+  draw('extensors',s,spindle(S.el,S.wr,.15,.85,sw*.13,.75,oF),1);
+  draw('brachiorad',s,spindle(S.el,S.wr,-.06,.72,sw*.19,.38,oF));
+ }
+ // callouts: strongest two per side
+ ctx.save();ctx.font=`600 ${12.5*DPR}px Inter,sans-serif`;ctx.textBaseline='middle';
+ for(const s of['L','R']){labels.filter(l=>l.s===s&&l.a>.4).sort((a,b)=>b.a-a.a).slice(0,2).forEach((l,i)=>{
+  const M=l.sp.M,dx=l.sp.nx*l.sp.w*1.1,dy=l.sp.ny*l.sp.w*1.1+i*0;const x=M.x+dx,y=M.y+dy;
+  const txt=`${MUS[l.key]} ${Math.round(l.a*100)}%`,tw=ctx.measureText(txt).width;
+  const bx=clamp(x-(dx<0?tw+16*DPR:0),4*DPR,W-tw-20*DPR),by=clamp(y,20*DPR,H-20*DPR);
+  ctx.strokeStyle='rgba(255,220,200,.6)';ctx.lineWidth=1*DPR;ctx.beginPath();ctx.moveTo(M.x,M.y);ctx.lineTo(bx+(dx<0?tw+16*DPR:0),by);ctx.stroke();
+  ctx.fillStyle='rgba(15,10,12,.78)';ctx.beginPath();ctx.roundRect?ctx.roundRect(bx,by-11*DPR,tw+16*DPR,22*DPR,11*DPR):ctx.rect(bx,by-11*DPR,tw+16*DPR,22*DPR);ctx.fill();
+  ctx.fillStyle='#fff';ctx.fillText(txt,bx+8*DPR,by)})}
+ ctx.restore();
+
+ if(now-lastUI>120){lastUI=now;
+  for(const k in rowEls){const v=Math.round(Math.max(act.L[k],act.R[k])*100);rowEls[k][0].style.width=v+'%';rowEls[k][1].textContent=v+'%'}
+  if(e.hold){$('#repN').textContent=Math.floor(held);$('#repL').textContent='seconds held'}
+  else if(e.arms){$('#repN').textContent=rep.L.n+rep.R.n;$('#repL').textContent=`left ${rep.L.n} · right ${rep.R.n}`}
+  else{$('#repN').textContent=rep.B.n;$('#repL').textContent='reps'}
+  if(e.auto){const h=Math.max(grip.L,grip.R);$('#grip').textContent=(hands||demo)?(h>.5?`Grip: hammer (neutral) ${Math.round(h*100)}%`:`Grip: palms up ${Math.round((1-h)*100)}%`):'Loading hand tracker…'}
+ }
+}
+setEx('curl');
+}
+</script>
+</body>
+</html>
