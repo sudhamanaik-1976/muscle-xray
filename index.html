@@ -23,11 +23,13 @@ button{font:inherit;color:inherit;cursor:pointer}
 <body>
 
 <style>
-#c{position:fixed;inset:0;width:100vw;height:100vh;display:block}
+#c,#g,#lb{position:fixed;inset:0;width:100vw;height:100vh;display:block}#g,#lb{pointer-events:none}
 #v{position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none}
 </style>
 <video id="v" playsinline muted autoplay></video>
 <canvas id="c"></canvas>
+<canvas id="g"></canvas>
+<canvas id="lb"></canvas>
 
 <style>
 #start{position:fixed;inset:0;z-index:5;overflow-y:auto;background:radial-gradient(120% 80% at 70% 10%,#3a1712 0%,#140c0d 45%,#0b0b0d 100%);padding:max(24px,env(safe-area-inset-top)) 20px max(28px,env(safe-area-inset-bottom))}
@@ -71,6 +73,7 @@ h1{font:700 clamp(40px,11vw,58px)/1 'Barlow Condensed',sans-serif;margin:18px 0 
    <li>Arms exercises: keep your whole upper body in frame. Squats: full body.</li>
    <li>Everything runs on your phone. No video is uploaded or saved.</li>
   </ul>
+  <p class="fine">3D anatomy: <a href="https://lifesciencedb.jp/bp3d/" style="color:#c9a9a0">BodyParts3D</a>, © The Database Center for Life Science, CC BY-SA 2.1 Japan; meshes simplified and fitted to your tracked body.</p>
   <p class="fine">Muscle activation is an estimate from joint angles and grip, for learning and fun. Not medical advice.</p>
  </div>
 </section>
@@ -116,10 +119,12 @@ h1{font:700 clamp(40px,11vw,58px)/1 'Barlow Condensed',sans-serif;margin:18px 0 
 <div id="sheet"><div class="chips" id="chips2"></div></div>
 
 <script type="module">
+import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
 {
 const $=s=>document.querySelector(s);
 const cv=$('#c'),vid=$('#v');const mainCtx=cv.getContext('2d');let ctx=mainCtx;
 const oc=document.createElement('canvas'),octx=oc.getContext('2d');
+const lbc=$('#lb'),lctx=lbc.getContext('2d');let renderer=null,cam=null;
 const mc=document.createElement('canvas'),mctx=mc.getContext('2d');let maskOK=false,maskImg=null;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const lin=(v,a,b)=>clamp((v-a)/(b-a),0,1);
@@ -188,8 +193,8 @@ $('#exBtn').onclick=()=>$('#sheet').classList.toggle('on');
 cv.addEventListener('click',()=>$('#sheet').classList.remove('on'));
 
 // ---------- layers ----------
-const LAYERS=['Anatomy','Glow','X-ray'];let layer=0;
-$('#layerBtn').onclick=()=>{layer=(layer+1)%3;$('#layerBtn').textContent='Layer: '+LAYERS[layer]};
+const LAYERS=['Anatomy','X-ray'];let layer=0;
+$('#layerBtn').onclick=()=>{layer=(layer+1)%2;setLook();$('#layerBtn').textContent='Layer: '+LAYERS[layer]};
 
 // ---------- rows ----------
 let rowEls={};
@@ -216,7 +221,7 @@ reset();
 
 // ---------- canvas ----------
 let W=0,H=0,DPR=1;
-function resize(){DPR=Math.min(devicePixelRatio||1,2);W=cv.width=oc.width=Math.round(innerWidth*DPR);H=cv.height=oc.height=Math.round(innerHeight*DPR)}
+function resize(){DPR=Math.min(devicePixelRatio||1,2);W=cv.width=oc.width=lbc.width=Math.round(innerWidth*DPR);H=cv.height=oc.height=lbc.height=Math.round(innerHeight*DPR);if(renderer){renderer.setPixelRatio(DPR);renderer.setSize(innerWidth,innerHeight,false);cam.right=W;cam.top=H;cam.updateProjectionMatrix()}}
 addEventListener('resize',resize);resize();
 
 // ---------- camera + models ----------
@@ -247,6 +252,7 @@ $('#go').onclick=async()=>{
  b.disabled=true;
  try{m.textContent='Asking for camera…';await startCam();
   m.textContent='Loading the body tracker (about 5 MB, first time only)…';await loadPose();
+  await loadMuscles(f=>m.textContent=`Loading 3D muscles ${Math.round(f*100)}%`);
   if(EX[exKey].auto){m.textContent='Loading the hand tracker…';await loadHands()}
   $('#start').style.display='none';$('#hud').style.display='block';setEx(exKey);
   running=true;requestAnimationFrame(loop);
@@ -378,7 +384,7 @@ function synth(ms){
  if(EX[exKey].auto){const h=(Math.sin(t*.45)>0)?1:0;grip.L+=(h-grip.L)*.03;grip.R=grip.L}
  return L;
 }
-$('#demo').onclick=()=>{demo=true;if(exKey==='curl')exKey='auto';$('#start').style.display='none';$('#hud').style.display='block';setEx(exKey);hands=hands||{};running=true;requestAnimationFrame(loop)};
+$('#demo').onclick=async()=>{const m=$('#msg');try{await loadMuscles(f=>m.textContent=`Loading 3D muscles ${Math.round(f*100)}%`)}catch(e){m.textContent='Could not load muscles: '+e.message;return}demo=true;if(exKey==='curl')exKey='auto';$('#start').style.display='none';$('#hud').style.display='block';setEx(exKey);hands=hands||{};running=true;requestAnimationFrame(loop)};
 
 // ---------- automatic exercise recognition ----------
 let detTick=0,toastTimer=0;
@@ -417,6 +423,116 @@ function detect(P,sw,now){
  if(candN>=2){setEx(g,true);cand=null;candN=0;const t=$('#toast');t.textContent='Detected: '+exName();t.classList.add('on');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('on'),1800)}
 }
 
+// ---------- 3D muscle engine (BodyParts3D meshes, skinned to the tracked body) ----------
+const U={uAct:{value:new Float32Array(36)},uVis:{value:new Float32Array(10).fill(1)},uTime:{value:0},uXray:{value:0}};
+let scene,root,mesh=null,mat,bonesArr=[],META=null,muscleLoad=null;
+const GMAP={biceps:'up',brachialis:'up',triceps:'up',deltoid:'up',brachiorad:'fo',flexors:'fo',extensors:'fo',quads:'th',adductors:'th',hams:'th',calves:'sh',glutes:'pel'};
+function initGL(){
+ if(renderer)return;
+ renderer=new THREE.WebGLRenderer({canvas:$('#g'),alpha:true,antialias:true});renderer.setClearColor(0,0);
+ scene=new THREE.Scene();cam=new THREE.OrthographicCamera(0,1,1,0,1,40000);cam.position.z=20000;
+ scene.add(new THREE.HemisphereLight(0xffe6dc,0x2a0d0d,1.15));const dl=new THREE.DirectionalLight(0xffffff,1.9);dl.position.set(.35,.55,1);scene.add(dl);
+ const d2=new THREE.DirectionalLight(0xffb59a,.6);d2.position.set(-.6,-.2,.6);scene.add(d2);
+ root=new THREE.Group();scene.add(root);resize();
+}
+function makeMat(){
+ const m=new THREE.MeshStandardMaterial({color:0xb02a2e,roughness:.48,metalness:.04});
+ m.onBeforeCompile=sh=>{Object.assign(sh.uniforms,U);
+  sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nattribute float gid;attribute float along;uniform float uAct[36];uniform float uVis[10];varying float vAct;varying float vAlong;varying float vVis;')
+   .replace('#include <begin_vertex>','#include <begin_vertex>\nvAct=uAct[int(gid+.5)];vAlong=along;vVis=skinWeight.x*uVis[int(skinIndex.x)]+skinWeight.y*uVis[int(skinIndex.y)]+skinWeight.z*uVis[int(skinIndex.z)]+skinWeight.w*uVis[int(skinIndex.w)];');
+  sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nuniform float uTime;uniform float uXray;varying float vAct;varying float vAlong;varying float vVis;')
+   .replace('#include <color_fragment>','#include <color_fragment>\nif(vVis<.5)discard;diffuseColor.rgb=mix(vec3(.36,.05,.06),vec3(.8,.17,.14),.3+.7*vAct);')
+   .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\nfloat fr=pow(1.-abs(normal.z),2.);float pulse=.5+.5*sin(vAlong*14.-uTime*(3.+6.*vAct));totalEmissiveRadiance+=vec3(1.,.36,.1)*(vAct*vAct*(.5+.5*pulse)*.9+fr*vAct*1.2);')
+   .replace('#include <dithering_fragment>','#include <dithering_fragment>\nif(uXray>.5){float f=pow(1.-abs(normal.z),1.5);vec3 c=mix(vec3(.5,.72,1.)*(.3+f),vec3(1.,.45,.15)*(.7+f)*(.75+.25*sin(vAlong*14.-uTime*6.)),vAct);gl_FragColor=vec4(c,(.12+f*.6)*(.55+.9*vAct));}');
+ };
+ return m;
+}
+function setLook(){if(!mat)return;const x=layer===1;U.uXray.value=x?1:0;mat.transparent=x;mat.depthWrite=!x;mat.blending=x?THREE.AdditiveBlending:THREE.NormalBlending;mat.needsUpdate=true}
+function loadMuscles(onProg){
+ if(muscleLoad)return muscleLoad;
+ muscleLoad=(async()=>{
+  initGL();
+  const res=await fetch('muscles.bin');if(!res.ok)throw new Error('muscles.bin '+res.status);
+  const total=+res.headers.get('content-length')||1726460,reader=res.body.getReader(),chunks=[];let got=0;
+  for(;;){const {done,value}=await reader.read();if(done)break;chunks.push(value);got+=value.length;onProg&&onProg(Math.min(1,got/total))}
+  const buf=new Uint8Array(got);let o=0;for(const c of chunks){buf.set(c,o);o+=c.length}
+  const ml=new DataView(buf.buffer).getUint32(0,true);META=JSON.parse(new TextDecoder().decode(buf.subarray(4,4+ml)));
+  let p=(4+ml+3)&~3;const take=(n,T)=>{const a=new T(buf.buffer,p,n);p+=n*T.BYTES_PER_ELEMENT;p=(p+3)&~3;return a};
+  const nv=META.nv,nf=META.nf;
+  const q=take(nv*3,Uint16Array),nq=take(nv*3,Int8Array),si=take(nv*4,Uint8Array),sw=take(nv*4,Uint8Array),gid=take(nv,Uint8Array),al=take(nv,Uint8Array),idx=take(nf*3,META.idx32?Uint32Array:Uint16Array);
+  const pos=new Float32Array(nv*3),lo=META.lo,hi=META.hi;for(let i=0;i<nv*3;i++){const k=i%3;pos[i]=lo[k]+q[i]/65535*(hi[k]-lo[k])}
+  const geo=new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.BufferAttribute(pos,3));geo.setAttribute('normal',new THREE.BufferAttribute(nq,3,true));
+  geo.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(Uint16Array.from(si),4));geo.setAttribute('skinWeight',new THREE.BufferAttribute(Float32Array.from(sw,x=>x/255),4));
+  geo.setAttribute('gid',new THREE.BufferAttribute(Float32Array.from(gid),1));geo.setAttribute('along',new THREE.BufferAttribute(Float32Array.from(al,x=>x/255*1.6-.3),1));
+  geo.setIndex(new THREE.BufferAttribute(idx,1));
+  for(let i=0;i<10;i++){const b=new THREE.Bone();b.matrixAutoUpdate=false;root.add(b);bonesArr.push(b)}
+  mat=makeMat();mesh=new THREE.SkinnedMesh(geo,mat);mesh.frustumCulled=false;mesh.visible=false;root.add(mesh);
+  mesh.bind(new THREE.Skeleton(bonesArr,bonesArr.map(()=>new THREE.Matrix4())),new THREE.Matrix4());setLook();
+  REST=restFrames();
+ })();
+ return muscleLoad;
+}
+const V3=(a)=>new THREE.Vector3(a[0],a[1],a[2]);
+let REST=null;
+function restFrames(){const j=k=>V3(META.joints[k]);
+ const R={sh:{L:j('sh_left'),R:j('sh_right')},el:{L:j('el_left'),R:j('el_right')},wr:{L:j('wr_left'),R:j('wr_right')},hp:{L:j('hp_left'),R:j('hp_right')},kn:{L:j('kn_left'),R:j('kn_right')},an:{L:j('an_left'),R:j('an_right')}};
+ R.midS=R.sh.L.clone().add(R.sh.R).multiplyScalar(.5);R.midH=R.hp.L.clone().add(R.hp.R).multiplyScalar(.5);
+ R.sw=R.sh.L.distanceTo(R.sh.R);R.hw=R.hp.L.distanceTo(R.hp.R)*1.35;R.th=R.midS.distanceTo(R.midH);
+ R.B=basis(R.sh.R,R.sh.L,R.midH,R.midS,null);R.BP=basis(R.hp.R,R.hp.L,R.midH,R.midS,null);return R}
+function basis(r,l,lowC,upC,upOverride){const x=l.clone().sub(r).normalize();const up=upOverride?upOverride.clone():upC.clone().sub(lowC);
+ up.sub(x.clone().multiplyScalar(up.dot(x))).normalize();const z=new THREE.Vector3().crossVectors(x,up);return new THREE.Matrix4().makeBasis(x,up,z)}
+const _m=new THREE.Matrix4(),_q=new THREE.Quaternion(),_v=new THREE.Vector3(),sc={s:1,t:1,p:1};
+function frameMat(liveO,Blive,scl,restO,Brest){
+ return new THREE.Matrix4().makeTranslation(liveO.x,liveO.y,liveO.z).multiply(Blive).multiply(new THREE.Matrix4().makeScale(scl[0],scl[1],scl[2])).multiply(Brest.clone().transpose()).multiply(new THREE.Matrix4().makeTranslation(-restO.x,-restO.y,-restO.z))}
+function limbMat(A,B,A0,B0,Rp,g){
+ const d0=B0.clone().sub(A0),L0=d0.length();d0.normalize();const d=B.clone().sub(A),L=d.length()||1;d.normalize();
+ const dp=d0.clone().applyMatrix4(Rp).normalize();_q.setFromUnitVectors(dp,d);const R=new THREE.Matrix4().makeRotationFromQuaternion(_q).multiply(Rp);
+ const k=L/L0,S=new THREE.Matrix4().set(g+(k-g)*d0.x*d0.x,(k-g)*d0.x*d0.y,(k-g)*d0.x*d0.z,0,(k-g)*d0.y*d0.x,g+(k-g)*d0.y*d0.y,(k-g)*d0.y*d0.z,0,(k-g)*d0.z*d0.x,(k-g)*d0.z*d0.y,g+(k-g)*d0.z*d0.z,0,0,0,0,1);
+ return {M:new THREE.Matrix4().makeTranslation(A.x,A.y,A.z).multiply(R).multiply(S).multiply(new THREE.Matrix4().makeTranslation(-A0.x,-A0.y,-A0.z)),R}}
+let sm3=null;const BM=[];
+function poseMuscles(raw,m,now){
+ if(!mesh||!REST)return;
+ const mir=facing==='user'&&!demo;
+ const zf=m.vw*m.s*.9;
+ const p3=raw.map(l=>new THREE.Vector3(l.x*m.vw*m.s+m.ox,H-(l.y*m.vh*m.s+m.oy),-(l.z||0)*zf));
+ if(!sm3)sm3=p3;else sm3=p3.map((p,i)=>sm3[i].lerp(p,.5));
+ const vis=i=>raw[i].visibility??1;
+ const P={sh:{L:sm3[11],R:sm3[12]},el:{L:sm3[13],R:sm3[14]},wr:{L:sm3[15],R:sm3[16]},hp:{L:sm3[23],R:sm3[24]},kn:{L:sm3[25],R:sm3[26]},an:{L:sm3[27],R:sm3[28]}};
+ const midS=P.sh.L.clone().add(P.sh.R).multiplyScalar(.5),midH=P.hp.L.clone().add(P.hp.R).multiplyScalar(.5);
+ const hipsOK=Math.min(vis(23),vis(24))>.35;
+ const swl=P.sh.L.distanceTo(P.sh.R);sc.s+=((swl/REST.sw)-sc.s)*.3;
+ const Bc=hipsOK?basis(P.sh.R,P.sh.L,midH,midS,null):basis(P.sh.R,P.sh.L,null,null,new THREE.Vector3(0,1,0));
+ if(hipsOK)sc.t+=((midS.distanceTo(midH)/REST.th)-sc.t)*.3;else sc.t+=(sc.s-sc.t)*.1;
+ const g=sc.s;
+ BM[1]=frameMat(midS,Bc,[sc.s,sc.t,g],REST.midS,REST.B);
+ if(hipsOK){const Bp=basis(P.hp.R,P.hp.L,midH,midS,null);sc.p+=((P.hp.L.distanceTo(P.hp.R)/REST.hw)-sc.p)*.3;BM[0]=frameMat(midH,Bp,[sc.p,sc.t,g],REST.midH,REST.BP)}else BM[0]=BM[1].clone();
+ const Rc=new THREE.Matrix4().extractRotation(Bc.clone().multiply(REST.B.clone().transpose()));
+ const RpH=hipsOK?basis(P.hp.R,P.hp.L,midH,midS,null).multiply(REST.BP.clone().transpose()):Rc;
+ const sides=[['R',2,3,6,7],['L',4,5,8,9]];
+ for(const [s,bu,bf,bt,bs] of sides){
+  const up=limbMat(P.sh[s],P.el[s],REST.sh[s],REST.el[s],Rc,g);BM[bu]=up.M;
+  const fo=limbMat(P.el[s],P.wr[s],REST.el[s],REST.wr[s],up.R,g);BM[bf]=fo.M;
+  const th=limbMat(P.hp[s],P.kn[s],REST.hp[s],REST.kn[s],RpH,g);BM[bt]=th.M;
+  const sh=limbMat(P.kn[s],P.an[s],REST.kn[s],REST.an[s],th.R,g);BM[bs]=sh.M;
+ }
+ const ix=s=>s==='L'?{sh:11,el:13,wr:15,hp:23,kn:25,an:27}:{sh:12,el:14,wr:16,hp:24,kn:26,an:28};
+ const VIS=U.uVis.value;VIS[0]=1;VIS[1]=1;
+ for(const [s,bu,bf,bt,bs] of sides){const I=ix(s);VIS[bu]=vis(I.el)>.35?1:0;VIS[bf]=Math.min(vis(I.el),vis(I.wr))>.35?1:0;VIS[bt]=hipsOK&&vis(I.kn)>.4?1:0;VIS[bs]=VIS[bt]&&vis(I.an)>.4?1:0}
+ for(let i=0;i<10;i++)bonesArr[i].matrix.copy(BM[i]);
+ if(mir){root.scale.x=-1;root.position.x=W}else{root.scale.x=1;root.position.x=0}
+ const A=U.uAct.value,G=META.groups,n=G.length;
+ for(let i=0;i<n;i++){A[i]=act.R[G[i]]||0;A[i+n]=act.L[G[i]]||0}
+ U.uTime.value=now/1000;mesh.visible=true;
+ renderer.render(scene,cam);
+}
+function hideMuscles(){if(renderer){if(mesh)mesh.visible=false;renderer.render(scene,cam)}lctx.clearRect(0,0,W,H)}
+function groupScreen(gi){
+ const G=META.groups,n=G.length,side=gi<n?'R':'L',g=G[gi%n],k=GMAP[g];
+ const b=k==='up'?(side==='R'?2:4):k==='fo'?(side==='R'?3:5):k==='th'?(side==='R'?6:8):k==='sh'?(side==='R'?7:9):k==='pel'?0:1;
+ const c=META.cent[gi];if(!c||!BM[b])return null;const v=new THREE.Vector3(c[0],c[1],c[2]).applyMatrix4(BM[b]);
+ let x=v.x;if(facing==='user'&&!demo)x=W-x;return{x,y:H-v.y,vis:U.uVis.value[b]}}
+
 // ---------- main loop ----------
 let lastVT=-1,frame=0,lastUI=0,lastRes=null;
 function loop(now){
@@ -445,10 +561,10 @@ function loop(now){
 
  const raw=lastRes?.landmarks?.[0];
  let maxA=0;for(const s of['L','R'])for(const k in act[s])maxA=Math.max(maxA,act[s][k]);
- const dim=[.06,.3,.72][layer]+.14*maxA;
- ctx.fillStyle=layer===2?`rgba(2,10,22,${dim})`:`rgba(12,5,7,${dim})`;ctx.fillRect(0,0,W,H);
+ const dim=[.04,.45][layer]+.08*maxA;
+ ctx.fillStyle=layer===1?`rgba(2,10,22,${dim})`:`rgba(12,5,7,${dim})`;ctx.fillRect(0,0,W,H);
 
- if(!raw){if(now-lastSeen>800)$('#hint').style.display='block';return}
+ if(!raw){hideMuscles();if(now-lastSeen>800)$('#hint').style.display='block';return}
  lastSeen=now;$('#hint').style.display='none';
  // smoothed pixel landmarks
  const px=raw.map(l=>toPx(l,m));
@@ -468,52 +584,27 @@ function loop(now){
  if(autoMode&&(!demo||window.__sim))detect(P,sw,now);
  if(!e.arms&&!e.hold){const ps=['L','R'].map(s=>pr[s]).filter(v=>v!==null);if(ps.length)count(rep.B,ps.reduce((a,b)=>a+b)/ps.length)}
 
- if(layer===2)bones(P,sw);
- const t=now/1000;
- const out=(a,b)=>{const M=mid(a,b);return{x:2*M.x-C.x,y:2*M.y-C.y}};
- const labels=[];
- const draw=(key,s,sp)=>{if(!w[key])return;const a=act[s][key]||0;if(a<.06)return;(layer===1?drawMuscle:drawAnat)(sp,a,t);labels.push({key,s,a,sp})};
- ctx=octx;octx.clearRect(0,0,W,H);
- const tor=(k)=>Math.max(act.L[k],act.R[k]);
- // torso
- const chestLow=mid(P.notch,P.pelvis,.3);
- const legsIn=P.L.kn.v>.5&&P.R.kn.v>.5;
- if(P.pelvis.y<H*1.1&&w.abs&&tor('abs')>.06){const sp=spindle(chestLow,P.pelvis,0,.95,sw*.36,0,P.pelvis);(layer===1?drawMuscle:drawAnat)(sp,tor('abs'),t);labels.push({key:'abs',s:'L',a:tor('abs'),sp})}
- for(const s of['L','R']){const S=P[s];
-  draw('pecs',s,spindle(S.sh,mid(P.notch,P.pelvis,.2),.12,1,sw*.42,.22,P.pelvis));
-  draw('traps',s,spindle(mid(P.notch,P.nose,.35),S.sh,0,.85,sw*.2,.3,P.nose));
-  draw('lats',s,spindle(S.sh,S.hp,.22,.85,sw*.26,.35,out(S.sh,S.hp)),1);
-  draw('obliques',s,spindle(S.sh,S.hp,.55,1,sw*.2,-.15,out(S.sh,S.hp)));
-  draw('upperback',s,spindle(P.notch,mid(S.sh,S.hp,.35),.05,.95,sw*.22,0,P.pelvis),1);
-  draw('lowback',s,spindle(mid(P.notch,P.pelvis,.62),P.pelvis,0,1,sw*.13,s==='L'?.6:-.6,S.hp),1);
-  if(legsIn){draw('glutes',s,spindle(S.hp,S.kn,-.15,.25,sw*.42,.4,out(S.hp,S.kn)),1);
-   draw('hams',s,spindle(S.hp,S.kn,.18,.9,sw*.24,-.55,out(S.hp,S.kn)),1);
-   draw('quads',s,spindle(S.hp,S.kn,.08,.95,sw*.36,0,out(S.hp,S.kn)));
-   draw('adductors',s,spindle(S.hp,S.kn,.05,.6,sw*.22,-.75,out(S.hp,S.kn)));
-   if(S.an.v>.4)draw('calves',s,spindle(S.kn,S.an,.05,.62,sw*.24,-.2,out(S.kn,S.an)))}
-  const oU=out(S.sh,S.el),oF=out(S.el,S.wr);
-  draw('triceps',s,spindle(S.sh,S.el,.12,.9,sw*.2,-.65,oU),1);
-  draw('brachialis',s,spindle(S.sh,S.el,.48,1.02,sw*.19,.6,oU));
-  draw('biceps',s,spindle(S.sh,S.el,.18,.92,sw*.25,-.05,oU));
-  draw('deltoid',s,spindle(S.sh,S.el,-.14,.38,sw*.34,.25,oU));
-  draw('flexors',s,spindle(S.el,S.wr,.05,.8,sw*.17,-.4,oF));
-  draw('extensors',s,spindle(S.el,S.wr,.15,.85,sw*.13,.75,oF),1);
-  draw('brachiorad',s,spindle(S.el,S.wr,-.06,.72,sw*.19,.38,oF));
- }
- // keep the paint on the body only
- if(maskOK&&!demo){octx.save();octx.globalCompositeOperation='destination-in';if(facing==='user'){octx.translate(W,0);octx.scale(-1,1)}
-  octx.imageSmoothingEnabled=true;octx.drawImage(mc,m.ox,m.oy,m.vw*m.s,m.vh*m.s);octx.restore()}
- ctx=mainCtx;ctx.save();if(layer===0)ctx.globalAlpha=.92;ctx.drawImage(oc,0,0);ctx.restore();
- // callouts: strongest two per side
- ctx.save();ctx.font=`600 ${12.5*DPR}px Inter,sans-serif`;ctx.textBaseline='middle';
- for(const s of['L','R']){labels.filter(l=>l.s===s&&l.a>.4).sort((a,b)=>b.a-a.a).slice(0,2).forEach((l,i)=>{
-  const M=l.sp.M,dx=l.sp.nx*l.sp.w*1.1,dy=l.sp.ny*l.sp.w*1.1+i*0;const x=M.x+dx,y=M.y+dy;
-  const txt=`${MUS[l.key]} ${Math.round(l.a*100)}%`,tw=ctx.measureText(txt).width;
-  const bx=clamp(x-(dx<0?tw+16*DPR:0),4*DPR,W-tw-20*DPR),by=clamp(y,20*DPR,H-20*DPR);
-  ctx.strokeStyle='rgba(255,220,200,.6)';ctx.lineWidth=1*DPR;ctx.beginPath();ctx.moveTo(M.x,M.y);ctx.lineTo(bx+(dx<0?tw+16*DPR:0),by);ctx.stroke();
-  ctx.fillStyle='rgba(15,10,12,.78)';ctx.beginPath();ctx.roundRect?ctx.roundRect(bx,by-11*DPR,tw+16*DPR,22*DPR,11*DPR):ctx.rect(bx,by-11*DPR,tw+16*DPR,22*DPR);ctx.fill();
-  ctx.fillStyle='#fff';ctx.fillText(txt,bx+8*DPR,by)})}
- ctx.restore();
+
+ // body becomes muscle: darken the person (not the face), then draw the posed 3D muscles
+ if(maskOK&&!demo){octx.save();octx.setTransform(1,0,0,1,0,0);octx.globalCompositeOperation='source-over';octx.clearRect(0,0,W,H);
+  octx.fillStyle=layer===1?'rgba(3,10,24,.82)':'rgba(14,5,7,.66)';octx.fillRect(0,0,W,H);
+  octx.globalCompositeOperation='destination-in';if(facing==='user'){octx.translate(W,0);octx.scale(-1,1)}
+  octx.drawImage(mc,m.ox,m.oy,m.vw*m.s,m.vh*m.s);octx.setTransform(1,0,0,1,0,0);
+  if(P.nose.v>.5){const ew=Math.max(dist(sm[7],sm[8]),sw*.42),rx=ew*.78,ry=rx*1.38,cx=P.nose.x,cy=P.nose.y-ry*.18;
+   octx.globalCompositeOperation='destination-out';const fg=octx.createRadialGradient(cx,cy,rx*.55,cx,cy,rx*1.05);fg.addColorStop(0,'#000');fg.addColorStop(1,'rgba(0,0,0,0)');
+   octx.fillStyle=fg;octx.beginPath();octx.ellipse(cx,cy,rx*1.05,ry*1.05,0,0,Math.PI*2);octx.fill()}
+  octx.restore();ctx.drawImage(oc,0,0)}
+ poseMuscles(raw,m,now);
+ // labels for the hardest-working muscles
+ lctx.clearRect(0,0,W,H);
+ if(META){const G=META.groups,n=G.length;lctx.font=`600 ${12.5*DPR}px Inter,sans-serif`;lctx.textBaseline='middle';
+  for(const side of[0,1]){const list=[];for(let i=0;i<n;i++){const k=G[i],a=side?act.L[k]:act.R[k];if(a>.4)list.push([i+side*n,a,k])}
+   list.sort((x,y)=>y[1]-x[1]).slice(0,2).forEach(([gi,a,k],j)=>{const sp=groupScreen(gi);if(!sp||!sp.vis)return;
+    const right=sp.x>W/2,txt=`${MUS[k]} ${Math.round(a*100)}%`,tw=lctx.measureText(txt).width,bx=clamp(right?sp.x+60*DPR:sp.x-60*DPR-tw-16*DPR,4*DPR,W-tw-20*DPR),by=clamp(sp.y+(j?26:-26)*DPR,20*DPR,H-20*DPR);
+    lctx.strokeStyle='rgba(255,210,190,.7)';lctx.lineWidth=1.2*DPR;lctx.beginPath();lctx.moveTo(sp.x,sp.y);lctx.lineTo(right?bx:bx+tw+16*DPR,by);lctx.stroke();
+    lctx.fillStyle='#fff';lctx.beginPath();lctx.arc(sp.x,sp.y,3*DPR,0,7);lctx.fill();
+    lctx.fillStyle='rgba(15,10,12,.82)';lctx.beginPath();lctx.roundRect?lctx.roundRect(bx,by-11*DPR,tw+16*DPR,22*DPR,11*DPR):lctx.rect(bx,by-11*DPR,tw+16*DPR,22*DPR);lctx.fill();
+    lctx.fillStyle='#fff';lctx.fillText(txt,bx+8*DPR,by)})}}
 
  if(now-lastUI>120){lastUI=now;
   for(const k in rowEls){const v=Math.round(Math.max(act.L[k],act.R[k])*100);rowEls[k][0].style.width=v+'%';rowEls[k][1].textContent=v+'%'}
